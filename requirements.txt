@@ -1,8 +1,5 @@
 livekit
 livekit-agents
+livekit-plugins-deepgram
 livekit-plugins-silero
-faster-whisper
 python-dotenv
-numpy
-nvidia-cublas-cu12
-nvidia-cudnn-cu12
