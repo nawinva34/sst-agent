@@ -29,9 +29,10 @@ load_dotenv()
 # กำหนดห้องที่ต้องการให้ Agent เข้าไปทำงาน
 TARGET_ROOM = "wbh-aebc-aqz"
 
-# โหลดโมเดล Faster-Whisper ลง GPU (ใช้ float16 เพื่อประหยัด VRAM และเร็วขึ้น)
-print("Loading Faster-Whisper model ('medium') on GPU...")
-whisper_model = WhisperModel("medium", device="cuda", compute_type="float16")
+# โหลดโมเดล Faster-Whisper ตัวท็อป (large-v3) ลง GPU
+# ใช้ int8_float16 เพื่อให้รันบนการ์ดจอแรม 4GB ได้และยังแม่นยำสูง
+print("Loading Faster-Whisper model ('large-v3') on GPU (int8 optimized)...")
+whisper_model = WhisperModel("large-v3", device="cuda", compute_type="int8_float16")
 print("Model loaded successfully!")
 
 class LocalWhisperSTT(STT):
@@ -65,7 +66,7 @@ class LocalWhisperSTT(STT):
             resampled_frames = resampler.push(frame)
             resampled_frames.extend(resampler.flush())
             if not resampled_frames:
-                return SpeechEvent(type=SpeechEventType.FINAL_TRANSCRIPT, alternatives=[SpeechData(text="", language="auto")])
+                return SpeechEvent(type=SpeechEventType.FINAL_TRANSCRIPT, alternatives=[SpeechData(text="", language="th")])
             frame = merge_frames(resampled_frames)
 
         # แปลงข้อมูล PCM 16-bit เป็น float32 ให้อยู่ในช่วง [-1.0, 1.0]
@@ -78,20 +79,24 @@ class LocalWhisperSTT(STT):
         # Whisper model เป็นแบบ sync จึงใช้ run_in_executor เพื่อไม่ให้บล็อก Event Loop
         loop = asyncio.get_event_loop()
         def _transcribe():
-            # Auto-detect ภาษา
-            segments, info = self._model.transcribe(arr, language=None, beam_size=1)
-            
-            # Whitelist: อนุญาตเฉพาะภาษาไทย (th) และอังกฤษ (en) เท่านั้น
-            if info.language not in ["th", "en"]:
-                return "", info.language
-                
-            return " ".join([s.text for s in segments]), info.language
+            # ปรับแต่งเพื่อความแม่นยำสูงสุด:
+            # 1. beam_size=5 ช่วยให้โมเดลคิดรอบคอบขึ้น (ดีกว่า beam_size=1)
+            # 2. initial_prompt ช่วยปูบริบทภาษาไทยให้โมเดลไม่หลงทาง
+            segments, _ = self._model.transcribe(
+                arr, 
+                language="th", 
+                beam_size=5, 
+                initial_prompt="การประชุมนี้เป็นภาษาไทย พูดคุยเกี่ยวกับเทคโนโลยี การพัฒนาซอฟต์แวร์ และการถอดความเสียงแบบเรียลไทม์",
+                best_of=5,
+                repetition_penalty=1.1
+            )
+            return " ".join([s.text for s in segments])
         
-        text, detected_lang = await loop.run_in_executor(None, _transcribe)
+        text = await loop.run_in_executor(None, _transcribe)
         
         return SpeechEvent(
             type=SpeechEventType.FINAL_TRANSCRIPT,
-            alternatives=[SpeechData(text=text.strip(), language=detected_lang)],
+            alternatives=[SpeechData(text=text.strip(), language="th")],
         )
 
 async def main():
